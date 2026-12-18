@@ -247,6 +247,14 @@
 </head>
 <body>
 
+<form id="login" onsubmit="doLogin(event)" style="display:none;position:fixed;inset:0;z-index:100;background:var(--bg,#111);flex-direction:column;justify-content:center;align-items:center;gap:12px;padding:16px;">
+  <h2 style="font-size:16px;">管理者ログイン</h2>
+  <input id="login-id" placeholder="ログインID" autocomplete="username" required style="width:100%;max-width:280px;padding:10px;font-size:16px;">
+  <input id="login-pw" type="password" placeholder="パスワード" autocomplete="current-password" required style="width:100%;max-width:280px;padding:10px;font-size:16px;">
+  <button style="width:100%;max-width:280px;padding:10px;font-size:14px;cursor:pointer;">ログイン</button>
+  <div id="login-err" style="font-size:12px;color:var(--red);"></div>
+</form>
+
 <div class="hdr">
   <div class="hdr-inner">
     <button class="back-btn" id="backBtn" onclick="goBack()">← 戻る</button>
@@ -297,6 +305,9 @@ function yen(n) {
   const abs = Math.abs(Number(n));
   return '¥' + abs.toLocaleString('ja-JP');
 }
+function esc(v) {
+  return String(v ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
 function creditNet(n) {
   return Math.round(Number(n) * (1 - 0.036));
 }
@@ -342,15 +353,45 @@ function shokaiAmt(row) {
 // ────────────────────────────────────────────
 //  API
 // ────────────────────────────────────────────
+async function callApi(body) {
+  const res = await fetch(PROXY, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+  return res.json();
+}
+
+function showLoginForm(msg) {
+  sessionStorage.removeItem('mzk_sales_token');
+  document.getElementById('login-err').textContent = msg || '';
+  document.getElementById('login').style.display = 'flex';
+}
+
+async function doLogin(ev) {
+  ev.preventDefault();
+  const err = document.getElementById('login-err');
+  err.textContent = 'ログイン中…';
+  try {
+    const res = await callApi({ action: 'login',
+      username: document.getElementById('login-id').value.trim(),
+      password: document.getElementById('login-pw').value });
+    if (!res.success) { err.textContent = res.error || 'ログインに失敗しました'; return; }
+    if (!res.isAdmin) { err.textContent = '管理者アカウントでログインしてください'; return; }
+    sessionStorage.setItem('mzk_sales_token', res.token);
+    document.getElementById('login').reset();
+    document.getElementById('login').style.display = 'none';
+    loadData();
+  } catch (e) { err.textContent = 'サーバーに接続できませんでした'; }
+}
+
 async function loadData() {
+  const token = sessionStorage.getItem('mzk_sales_token');
+  if (!token) { showLoginForm(); return; }
   setLoading();
   try {
-    const res = await fetch(PROXY, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'getSalesData' })
-    });
-    const json = await res.json();
+    const json = await callApi({ action: 'getSalesData', token });
+    if (json.error === 'auth_required') { showLoginForm('もう一度ログインしてください'); return; }
     if (!json.success) throw new Error(json.error || 'API error');
     data = json;
     renderView();
@@ -619,12 +660,12 @@ function renderShokaiMonth(ym) {
     return `
       <div class="sale-item ${isCO ? 'co' : ''}">
         <div class="sale-row">
-          <div class="sale-name">${r['登録者名'] || ''}${r['登録者ふりがな'] ? `<br><span style="font-size:11px;font-weight:400;color:var(--text2)">${r['登録者ふりがな']}</span>` : ''}
+          <div class="sale-name">${esc(r['登録者名'] || '')}${r['登録者ふりがな'] ? `<br><span style="font-size:11px;font-weight:400;color:var(--text2)">${esc(r['登録者ふりがな'])}</span>` : ''}
             ${isCO ? '<span class="co-badge">CO</span>' : ''}</div>
           <div class="sale-amt">${isCO ? '-' : ''}${yen(netAmt)}</div>
         </div>
         <div class="sale-meta">
-          紹介者: ${r['紹介者'] || '—'} &nbsp;|&nbsp; ${r['入金日'] || '—'}
+          紹介者: ${esc(r['紹介者'] || '—')} &nbsp;|&nbsp; ${esc(r['入金日'] || '—')}
           ${pay ? '<br>' + pay : ''}
         </div>
       </div>`;
@@ -660,16 +701,16 @@ function renderJutakuMonth(ym) {
   }
 
   const items = rows.map(r => {
-    const tantoD = r['担当D'] ? `${r['担当D']} (${yen(Number(r['担当D取分'] || 0))})` : '—';
-    const editor = r['編集者'] ? `${r['編集者']} (${yen(Number(r['編集者取分'] || 0))})` : '—';
+    const tantoD = r['担当D'] ? `${esc(r['担当D'])} (${yen(Number(r['担当D取分'] || 0))})` : '—';
+    const editor = r['編集者'] ? `${esc(r['編集者'])} (${yen(Number(r['編集者取分'] || 0))})` : '—';
     return `
       <div class="sale-item">
         <div class="sale-row">
-          <div class="sale-name">${r['案件名'] || '—'}</div>
+          <div class="sale-name">${esc(r['案件名'] || '—')}</div>
           <div class="sale-amt">${yen(Number(r['案件単価'] || 0))}</div>
         </div>
         <div class="sale-meta">
-          取引先: ${r['取引先'] || '—'} &nbsp;|&nbsp; 完了: ${r['完了日'] || '—'}<br>
+          取引先: ${esc(r['取引先'] || '—')} &nbsp;|&nbsp; 完了: ${esc(r['完了日'] || '—')}<br>
           担当D: ${tantoD} &nbsp; 編集者: ${editor}
         </div>
       </div>`;

@@ -1,28 +1,34 @@
 // Vercel Serverless Function — 売上管理 LINE Webhook
 
-const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxJ3FJcnCyKn7oL7JcSfBQG1g9C9BZ3Zy7Fo2mMRFCBJqijS7kUL7d-O6fdfVMOzzSA/exec';
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyrKfN0OIs8Y8ns7d-cVFEP85__f6caTJA4lGUHm7lZOEj4xTxsWgga5DvYYMWMZBAq/exec';
 
-async function readBody(req) {
-  try {
-    const b = req.body;
-    if (b !== undefined && b !== null) {
-      if (Buffer.isBuffer(b))         return JSON.parse(b.toString('utf8'));
-      if (typeof b === 'object')      return b;
-      if (typeof b === 'string' && b) return JSON.parse(b);
-    }
-    return await new Promise((resolve, reject) => {
-      let d = '';
-      req.on('data',  c => { d += c.toString('utf8'); });
-      req.on('end',   () => { try { resolve(JSON.parse(d)); } catch { resolve(null); } });
-      req.on('error', reject);
-    });
-  } catch { return null; }
+const crypto = require('crypto');
+
+function readRaw(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on('data',  c => chunks.push(c));
+    req.on('end',   () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+// LINE の署名を確認（なりすまし防止）
+function validSignature(raw, header) {
+  const secret = process.env.SALES_LINE_CHANNEL_SECRET;
+  if (!secret) { console.error('SALES_LINE_CHANNEL_SECRET is not set'); return false; }
+  const expected = Buffer.from(crypto.createHmac('sha256', secret).update(raw).digest('base64'));
+  const given = Buffer.from(String(header || ''));
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
 }
 
 module.exports = async function handler(req, res) {
   if (req.method !== 'POST') return res.status(200).json({ status: 'ok' });
 
-  const body = await readBody(req);
+  const raw = await readRaw(req);
+  if (!validSignature(raw, req.headers['x-line-signature'])) return res.status(401).end();
+  let body = null;
+  try { body = JSON.parse(raw.toString('utf8')); } catch (e) {}
   if (!body || !body.events || body.events.length === 0) return res.status(200).end();
 
   const token = process.env.SALES_LINE_ACCESS_TOKEN || '';
@@ -323,7 +329,7 @@ function yen(n) { return '¥' + Number(n).toLocaleString('ja-JP'); }
 async function callAppsScript(body) {
   const r1 = await fetch(APPS_SCRIPT_URL, {
     method: 'POST', headers: { 'Content-Type': 'text/plain' },
-    body: JSON.stringify(body), redirect: 'manual',
+    body: JSON.stringify({ ...body, serverKey: process.env.SERVER_KEY }), redirect: 'manual',
     signal: AbortSignal.timeout(20000),
   });
   if (r1.status === 302 || r1.status === 301) {

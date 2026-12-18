@@ -1,5 +1,5 @@
 // Vercel Serverless Function — Apps Script プロキシ（売上管理）
-const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbz11I4zO4G9jbIX9JGJ18LxIr6Q-Kg5FbPwgnlQ2FeZ-2036PGRib_X82yLGQ1snJqo/exec';
+const APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbyrKfN0OIs8Y8ns7d-cVFEP85__f6caTJA4lGUHm7lZOEj4xTxsWgga5DvYYMWMZBAq/exec';
 
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
